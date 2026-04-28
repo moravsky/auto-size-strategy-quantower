@@ -36,6 +36,8 @@ namespace AutoSizeStrategy
         OrderStatus Status { get; }
         ISymbol Symbol { get; }
         Side Side { get; }
+        IReadOnlyList<SlTpHolder> StopLossItems { get; }
+        IReadOnlyList<SlTpHolder> TakeProfitItems { get; }
         // ReSharper disable once UnusedMember.Global
         Order Inner { get; } // For debugging only, use wrapper in code
         TradingOperationResult Cancel();
@@ -56,6 +58,8 @@ namespace AutoSizeStrategy
         public OrderStatus Status => order.Status;
         public ISymbol Symbol => new SymbolWrapper(order.Symbol);
         public Side Side => order.Side;
+        public IReadOnlyList<SlTpHolder> StopLossItems => order.StopLossItems ?? [];
+        public IReadOnlyList<SlTpHolder> TakeProfitItems => order.TakeProfitItems ?? [];
         public Order Inner => order; // For debugging only, use wrapper in code
 
         public TradingOperationResult Cancel() => order.Cancel();

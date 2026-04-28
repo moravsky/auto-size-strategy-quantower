@@ -524,11 +524,6 @@ namespace AutoSizeStrategy.Test
             // 15000 / 105.50 = 142.18 -> 142 contracts
             Assert.NotNull(capturedReplacement);
             Assert.Equal(142, capturedReplacement.Quantity);
-
-            _loggerMock.Verify(
-                l => l.LogInfo(It.Is<string>(s => s.Contains("resizing order"))),
-                Times.Once
-            );
         }
 
         [Fact]
@@ -564,8 +559,11 @@ namespace AutoSizeStrategy.Test
         }
 
         [Fact]
-        public void ProcessRequest_ModifyOrder_QuantityUnchanged_DoesNotCancelReplace()
+        public void ProcessRequest_ModifyOrder_NoChange_PassesThrough()
         {
+            // Modify whose qty/SL/TP match the existing working order -> Rithmic does
+            // an in-place modify (no cancel-replace, no margin race), so we pass it
+            // through to Quantower untouched.
             _accountMock.SetupGet(a => a.Id).Returns("Static");
             var requestMock = new Mock<IModifyOrderRequestParameters>();
 
@@ -582,28 +580,136 @@ namespace AutoSizeStrategy.Test
             var tpList = new List<SlTpHolder> { SlTpHolder.CreateTP(20, PriceMeasurement.Offset) };
             requestMock.SetupGet(r => r.TakeProfitItems).Returns(tpList);
 
-            // Start at the calculated quantity (142) so quantity is unchanged
+            // Calculated qty for SL=20 / balance=150k = 142
             requestMock.SetupProperty(r => r.Quantity, 142.0);
             requestMock.SetupProperty(r => r.CancellationToken, CancellationToken.None);
 
+            // Existing order on the platform matches the modify exactly
+            _serviceMock
+                .Setup(s => s.FindOrder("order88"))
+                .Returns(CreateExistingOrder(
+                    totalQuantity: 142,
+                    sl: SlTpHolder.CreateSL(20, PriceMeasurement.Offset),
+                    tp: SlTpHolder.CreateTP(20, PriceMeasurement.Offset)
+                ));
+
             _engine.ProcessRequest(requestMock.Object);
 
-            // CancelReplace must NOT fire — would create duplicate order
             _serviceMock.Verify(
                 s => s.CancelReplace(It.IsAny<string>(), It.IsAny<IPlaceOrderRequestParameters>()),
                 Times.Never
             );
 
-            // Cancellation token must NOT be set — let Quantower route natively
+            // Cancellation token must NOT be set -- let Quantower route natively
             Assert.False(requestMock.Object.CancellationToken.IsCancellationRequested);
 
-            // Quantity must NOT be zeroed — request passes through unchanged
+            // Quantity must NOT be zeroed -- request passes through unchanged
             Assert.Equal(142, requestMock.Object.Quantity);
 
             _loggerMock.Verify(
-                l => l.LogInfo(It.Is<string>(s => s.Contains("quantity unchanged") && s.Contains("SL:") && s.Contains("TP:"))),
+                l => l.LogVerbose(It.Is<string>(s => s.Contains("Pass-through modify"))),
                 Times.Once
             );
+        }
+
+        [Fact]
+        public void ProcessRequest_ModifyOrder_TpChanged_CancelReplaces()
+        {
+            // Modify whose TP differs from the existing working order's TP -> Rithmic
+            // would internally cancel-replace and could hit the RMS margin race.
+            // Take it over with our own Cancel + wait + Place.
+            var request = CreateModifyWrapper(
+                accountId: "Static", balance: 150_000, orderId: "order99", quantity: 142,
+                stopLossItems: [SlTpHolder.CreateSL(20, PriceMeasurement.Offset)],
+                takeProfitItems: [SlTpHolder.CreateTP(40, PriceMeasurement.Offset)]
+            );
+
+            _serviceMock
+                .Setup(s => s.FindOrder("order99"))
+                .Returns(CreateExistingOrder(
+                    totalQuantity: 142,
+                    sl: SlTpHolder.CreateSL(20, PriceMeasurement.Offset),
+                    tp: SlTpHolder.CreateTP(20, PriceMeasurement.Offset) // existing TP=20, modify TP=40
+                ));
+
+            IPlaceOrderRequestParameters? capturedReplacement = null;
+            _serviceMock
+                .Setup(s => s.CancelReplace(It.IsAny<string>(), It.IsAny<IPlaceOrderRequestParameters>()))
+                .Callback<string, IPlaceOrderRequestParameters>((_, p) => capturedReplacement = p);
+
+            _engine.ProcessRequest(request);
+
+            _serviceMock.Verify(
+                s => s.CancelReplace(
+                    It.Is<string>(id => id == "order99"),
+                    It.IsAny<IPlaceOrderRequestParameters>()
+                ),
+                Times.Once
+            );
+            Assert.NotNull(capturedReplacement);
+            Assert.Equal(142, capturedReplacement.Quantity);
+            Assert.Single(capturedReplacement.TakeProfitItems);
+            Assert.Equal(40, capturedReplacement.TakeProfitItems[0].Price);
+
+            // Original modify is suppressed
+            Assert.True(request.CancellationToken.IsCancellationRequested);
+            Assert.Equal(0, request.Quantity);
+        }
+
+        [Fact]
+        public void ProcessRequest_ModifyOrder_SlChanged_CancelReplaces()
+        {
+            // Mirror of TP-changed: SL offset differs -> cancel-replace.
+            // Use SL=20 in the modify so risk-calculated qty stays at 142 (matches existing).
+            var request = CreateModifyWrapper(
+                accountId: "Static", balance: 150_000, orderId: "order100", quantity: 142,
+                stopLossItems: [SlTpHolder.CreateSL(20, PriceMeasurement.Offset)],
+                takeProfitItems: [SlTpHolder.CreateTP(40, PriceMeasurement.Offset)]
+            );
+
+            _serviceMock
+                .Setup(s => s.FindOrder("order100"))
+                .Returns(CreateExistingOrder(
+                    totalQuantity: 142,
+                    sl: SlTpHolder.CreateSL(15, PriceMeasurement.Offset), // existing SL=15, modify SL=20
+                    tp: SlTpHolder.CreateTP(40, PriceMeasurement.Offset)
+                ));
+
+            IPlaceOrderRequestParameters? capturedReplacement = null;
+            _serviceMock
+                .Setup(s => s.CancelReplace(It.IsAny<string>(), It.IsAny<IPlaceOrderRequestParameters>()))
+                .Callback<string, IPlaceOrderRequestParameters>((_, p) => capturedReplacement = p);
+
+            _engine.ProcessRequest(request);
+
+            _serviceMock.Verify(
+                s => s.CancelReplace(
+                    It.Is<string>(id => id == "order100"),
+                    It.IsAny<IPlaceOrderRequestParameters>()
+                ),
+                Times.Once
+            );
+            Assert.NotNull(capturedReplacement);
+            Assert.Single(capturedReplacement.StopLossItems);
+            Assert.Equal(20, capturedReplacement.StopLossItems[0].Price);
+
+            Assert.True(request.CancellationToken.IsCancellationRequested);
+            Assert.Equal(0, request.Quantity);
+        }
+
+        private static IOrder CreateExistingOrder(
+            double totalQuantity,
+            SlTpHolder sl,
+            SlTpHolder tp
+        )
+        {
+            var orderMock = new Mock<IOrder>();
+            orderMock.SetupGet(o => o.TotalQuantity).Returns(totalQuantity);
+            orderMock.SetupGet(o => o.StopLossItems)
+                .Returns(sl == null ? Array.Empty<SlTpHolder>() : [sl]);
+            orderMock.SetupGet(o => o.TakeProfitItems)
+                .Returns(tp == null ? Array.Empty<SlTpHolder>() : [tp]);
+            return orderMock.Object;
         }
 
         [Fact]

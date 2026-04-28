@@ -12,6 +12,7 @@ namespace AutoSizeStrategy
         bool Cancel(string orderId);
         bool CancelReplace(string originalOrderId, IPlaceOrderRequestParameters newParams);
 
+        IOrder FindOrder(string orderId);
         IEnumerable<IPosition> GetPositions(IAccount account);
         IEnumerable<IOrder> GetWorkingOrders(IAccount account);
         double GetNetPositionQuantity(IAccount account, ISymbol symbol);
@@ -90,9 +91,11 @@ namespace AutoSizeStrategy
             return true;
         }
 
+        public IOrder FindOrder(string orderId) => IOrder.Find(orderId);
+
         public bool Cancel(string orderId)
         {
-            var order = IOrder.Find(orderId);
+            var order = FindOrder(orderId);
             if (order == null)
             {
                 return false;
@@ -138,6 +141,14 @@ namespace AutoSizeStrategy
 
         public bool CancelReplace(IOrder originalOrder, IPlaceOrderRequestParameters newParams)
         {
+            logger.LogVerbose(
+                $"CancelReplace[{originalOrder.Id}] reqId={newParams.RequestId}: " +
+                $"qty {originalOrder.TotalQuantity}->{newParams.Quantity}, " +
+                $"price {originalOrder.Price}->{newParams.Price}, " +
+                $"SL {FormatBrackets(originalOrder.StopLossItems)}->{FormatBrackets(newParams.StopLossItems)}, " +
+                $"TP {FormatBrackets(originalOrder.TakeProfitItems)}->{FormatBrackets(newParams.TakeProfitItems)}"
+            );
+
             // Start background orchestration without blocking the StrategyEngine
             _ = Task.Run(
                 async () =>
@@ -347,6 +358,12 @@ namespace AutoSizeStrategy
         }
 
         public void ReportCancelledOrder(string orderId) => _pendingCancels.TryRemove(orderId);
+
+        private static string FormatBrackets(IEnumerable<SlTpHolder> items) =>
+            items == null || !items.Any()
+                ? "none"
+                : "[" + string.Join(", ",
+                    items.Select(b => $"{b.PriceMeasurement}|{b.Price}|{b.Quantity}")) + "]";
 
         public void ReportPlacedOrder(long requestId)
         {

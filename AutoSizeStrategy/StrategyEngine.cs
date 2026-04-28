@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading;
 using TradingPlatform.BusinessLayer;
 
@@ -267,38 +268,26 @@ namespace AutoSizeStrategy
         {
             if (requestParameters is IModifyOrderRequestParameters modifyOrderRequestParameters)
             {
-                bool quantityChanged = !MathUtil.Equals(orderRequestParameters.Quantity, finalQuantity);
-
-                if (quantityChanged)
+                if (RequiresCancelReplace(modifyOrderRequestParameters, finalQuantity))
                 {
-                    context.Logger.LogInfo(
-                        $"Request {modifyOrderRequestParameters.RequestId} resizing order " +
-                        $"{modifyOrderRequestParameters.OrderId} from {orderRequestParameters.Quantity} " +
-                        $"to {finalQuantity} via Cancel/Replace."
-                    );
                     var replacementParams = IPlaceOrderRequestParameters.FromModify(modifyOrderRequestParameters, finalQuantity);
-                    context.Logger.LogVerbose(
-                        $"Replacement reqId={replacementParams.RequestId} for order {modifyOrderRequestParameters.OrderId}"
-                    );
-                    // Mark as processed so ProcessRequest dosen't re-intercept
+                    // Mark as processed so ProcessRequest doesn't re-intercept
                     _processedRequests.TryTrack(replacementParams.RequestId);
                     context.TradingService.CancelReplace(
                         modifyOrderRequestParameters.OrderId,
                         replacementParams
                     );
-                    // Quantower does not reliably respect CancellationToken — also zero out Quantity
-                    // so the original Modify becomes a no-op if it reaches the exchange.
+                    // Quantower does not reliably respect CancellationToken -- also zero out
+                    // Quantity so the original Modify becomes a no-op if it reaches the exchange.
                     orderRequestParameters.CancellationToken = new CancellationToken(canceled: true);
                     orderRequestParameters.Quantity = 0;
                 }
                 else
                 {
-                    // Quantity unchanged — no Cancel/Replace needed, let Quantower route natively.
-                    context.Logger.LogInfo(
-                        $"Request {modifyOrderRequestParameters.RequestId} quantity unchanged " +
-                        $"at {finalQuantity} for order {modifyOrderRequestParameters.OrderId}. " +
-                        $"SL: [{string.Join(", ", modifyOrderRequestParameters.StopLossItems)}] " +
-                        $"TP: [{string.Join(", ", modifyOrderRequestParameters.TakeProfitItems)}]"
+                    // Price-only or no-op modify: Rithmic does in-place modify, no margin race to dodge.
+                    context.Logger.LogVerbose(
+                        $"Pass-through modify order {modifyOrderRequestParameters.OrderId} " +
+                        $"reqId={modifyOrderRequestParameters.RequestId}"
                     );
                 }
             }
@@ -309,6 +298,43 @@ namespace AutoSizeStrategy
                 );
                 orderRequestParameters.Quantity = finalQuantity;
             }
+        }
+
+        private bool RequiresCancelReplace(IModifyOrderRequestParameters modify, int finalQuantity)
+        {
+            var existing = context.TradingService.FindOrder(modify.OrderId);
+            if (existing == null)
+                return true; // unknown state -- play safe and force cancel/replace
+
+            if (!MathUtil.Equals(existing.TotalQuantity, finalQuantity))
+                return true;
+
+            return !BracketListsEqual(existing.StopLossItems, modify.StopLossItems)
+                || !BracketListsEqual(existing.TakeProfitItems, modify.TakeProfitItems);
+        }
+
+        private static bool BracketListsEqual(IReadOnlyList<SlTpHolder> a, IReadOnlyList<SlTpHolder> b)
+        {
+            int aCount = a?.Count ?? 0;
+            int bCount = b?.Count ?? 0;
+            if (aCount != bCount)
+                return false;
+            for (int i = 0; i < aCount; i++)
+            {
+                if (!BracketEquals(a[i], b[i]))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool BracketEquals(SlTpHolder a, SlTpHolder b)
+        {
+            if (a == null && b == null) return true;
+            if (a == null || b == null) return false;
+            // Quantower NaNs the bracket qty when its offset changes; that's signaling for
+            // "track parent fill", not a real diff. Compare only the offset/price + measurement.
+            return a.PriceMeasurement == b.PriceMeasurement
+                && MathUtil.Equals(a.Price, b.Price);
         }
         public void ReportCompletedRequest(RequestParameters requestParameters, object requestResult)
         {
