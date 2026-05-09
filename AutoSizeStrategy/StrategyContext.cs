@@ -36,6 +36,8 @@ namespace AutoSizeStrategy
         double[] ClutchModeRisk { get; }
         int MaxContractsMicro { get; }
         int MaxContractsMini { get; }
+        double HysteresisLosses { get; }
+        int HysteresisMaxContracts { get; }
         DrawdownMode DrawdownMode { get; }
         LoggingLevel LoggingLevel { get; }
     }

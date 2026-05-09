@@ -204,10 +204,30 @@ namespace AutoSizeStrategy
                 $"[{symbol.Name}] cost per contract: {costPerContract:F2}, ({stopDistanceTicks}T stop + {slippageTicks}T slip) * {tickValue} tickValue + ${roundTripCommission:F2} comm"
             );
 
-            return RiskCalculator.CalculatePositionSize(
+            int lastTradedSize = context.TradingService.GetLastTradedSize(
+                orderRequestParameters.Account,
+                orderRequestParameters.Symbol
+            );
+
+            double effectiveHysteresis = context.Settings.HysteresisLosses
+                * context.Settings.RiskPercent / 100.0;
+
+            var sizing = RiskCalculator.CalculatePositionSize(
                 positionRisk,
-                costPerContract
-            ).Size;
+                costPerContract,
+                effectiveHysteresis,
+                context.Settings.HysteresisMaxContracts,
+                lastTradedSize
+            );
+
+            if (sizing.Size != sizing.IdealSize)
+            {
+                context.Logger.LogInfo(
+                    $"Hysteresis: lastTradedSize={lastTradedSize} ideal={sizing.IdealSize} -> {sizing.Size}"
+                );
+            }
+
+            return sizing.Size;
         }
 
         private void HandleZeroQuantity(IRequestParameters requestParameters, IOrderRequestParameters orderRequestParameters)

@@ -756,6 +756,132 @@ namespace AutoSizeStrategy.Test
             _loggerMock.Verify(l => l.LogInfo(It.Is<string>(s => s.Contains("Capping calculatedSize"))), Times.Once);
         }
 
+        // Default test fixture produces idealSize=142 (positionRisk=15000, cost=$105.50).
+        // effectiveHysteresis = 1.0 * 10 / 100 = 0.10.
+        // bufferedRaw = 15000 / 1.10 / 105.50 = 129.27 -> bufferedSize = 129.
+
+        [Fact]
+        public void ProcessRequest_HysteresisDisabled_BehavesLikeNaiveSizing()
+        {
+            _settingsMock.SetupGet(s => s.HysteresisLosses).Returns(0.0);
+            _settingsMock.SetupGet(s => s.HysteresisMaxContracts).Returns(0);
+            _serviceMock
+                .Setup(s => s.GetLastTradedSize(It.IsAny<IAccount>(), It.IsAny<ISymbol>()))
+                .Returns(0);
+
+            var request = CreateValidRequest(quantity: 1, stopDistanceTicks: 20);
+            _engine.ProcessRequest(request);
+
+            Assert.Equal(142, request.Quantity);
+            _loggerMock.Verify(
+                l => l.LogInfo(It.Is<string>(s => s.Contains("Hysteresis:"))),
+                Times.Never
+            );
+        }
+
+        [Fact]
+        public void ProcessRequest_HysteresisEnabled_SizeUpDelayedByBuffer()
+        {
+            _settingsMock.SetupGet(s => s.HysteresisLosses).Returns(1.0);
+            _settingsMock.SetupGet(s => s.HysteresisMaxContracts).Returns(200);
+            _serviceMock
+                .Setup(s => s.GetLastTradedSize(It.IsAny<IAccount>(), It.IsAny<ISymbol>()))
+                .Returns(141);
+
+            var request = CreateValidRequest(quantity: 1, stopDistanceTicks: 20);
+            _engine.ProcessRequest(request);
+
+            // ideal=142, lastTradedSize=141 -> Math.Max(bufferedSize=129, 141) = 141.
+            Assert.Equal(141, request.Quantity);
+            _loggerMock.Verify(
+                l => l.LogInfo(It.Is<string>(s =>
+                    s.Contains("Hysteresis:")
+                    && s.Contains("lastTradedSize=141")
+                    && s.Contains("ideal=142")
+                    && s.Contains("-> 141"))),
+                Times.Once
+            );
+        }
+
+        [Fact]
+        public void ProcessRequest_HysteresisEnabled_LastTradedEqualsIdeal_NoBuffering()
+        {
+            _settingsMock.SetupGet(s => s.HysteresisLosses).Returns(1.0);
+            _settingsMock.SetupGet(s => s.HysteresisMaxContracts).Returns(200);
+            _serviceMock
+                .Setup(s => s.GetLastTradedSize(It.IsAny<IAccount>(), It.IsAny<ISymbol>()))
+                .Returns(142);
+
+            var request = CreateValidRequest(quantity: 1, stopDistanceTicks: 20);
+            _engine.ProcessRequest(request);
+
+            Assert.Equal(142, request.Quantity);
+            _loggerMock.Verify(
+                l => l.LogInfo(It.Is<string>(s => s.Contains("Hysteresis:"))),
+                Times.Never
+            );
+        }
+
+        [Fact]
+        public void ProcessRequest_HysteresisEnabled_SizeDownIsImmediate()
+        {
+            _settingsMock.SetupGet(s => s.HysteresisLosses).Returns(1.0);
+            _settingsMock.SetupGet(s => s.HysteresisMaxContracts).Returns(300);
+            _serviceMock
+                .Setup(s => s.GetLastTradedSize(It.IsAny<IAccount>(), It.IsAny<ISymbol>()))
+                .Returns(200);
+
+            var request = CreateValidRequest(quantity: 1, stopDistanceTicks: 20);
+            _engine.ProcessRequest(request);
+
+            // ideal=142, lastTradedSize=200 > ideal -> immediate size-down to 142.
+            Assert.Equal(142, request.Quantity);
+            _loggerMock.Verify(
+                l => l.LogInfo(It.Is<string>(s => s.Contains("Hysteresis:"))),
+                Times.Never
+            );
+        }
+
+        [Fact]
+        public void ProcessRequest_HysteresisMaxContracts_BypassesBufferAboveCap()
+        {
+            _settingsMock.SetupGet(s => s.HysteresisLosses).Returns(1.0);
+            _settingsMock.SetupGet(s => s.HysteresisMaxContracts).Returns(5);
+            _serviceMock
+                .Setup(s => s.GetLastTradedSize(It.IsAny<IAccount>(), It.IsAny<ISymbol>()))
+                .Returns(6);
+
+            var request = CreateValidRequest(quantity: 1, stopDistanceTicks: 20);
+            _engine.ProcessRequest(request);
+
+            // lastTradedSize=6 > cap=5 -> bypass, returns idealSize=142.
+            Assert.Equal(142, request.Quantity);
+            _loggerMock.Verify(
+                l => l.LogInfo(It.Is<string>(s => s.Contains("Hysteresis:"))),
+                Times.Never
+            );
+        }
+
+        [Fact]
+        public void ProcessRequest_Hysteresis_QueriesLastTradedSizeWithRequestAccountAndSymbol()
+        {
+            _settingsMock.SetupGet(s => s.HysteresisLosses).Returns(1.0);
+            _settingsMock.SetupGet(s => s.HysteresisMaxContracts).Returns(200);
+            _serviceMock
+                .Setup(s => s.GetLastTradedSize(It.IsAny<IAccount>(), It.IsAny<ISymbol>()))
+                .Returns(0);
+
+            var request = CreateValidRequest(quantity: 1, stopDistanceTicks: 20);
+            _engine.ProcessRequest(request);
+
+            _serviceMock.Verify(
+                s => s.GetLastTradedSize(
+                    It.Is<IAccount>(a => a.Id == _accountMock.Object.Id),
+                    It.Is<ISymbol>(sym => sym.Id == _symbolMock.Object.Id)),
+                Times.Once
+            );
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

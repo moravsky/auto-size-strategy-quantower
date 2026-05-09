@@ -192,6 +192,26 @@ Replay and live connections behvior has subtle differences.
 
 -----
 
+## Phase 5: Hysteresis Behavior
+
+*Stop Strategy. Reset Market Replay so balance is exactly $150,000. Set Risk Percent to `6.0`, `Max Contracts (Micro) = 0`. Confirm defaults are visible in the **Risk Management** group below `Max Contracts (Mini)`: `Hysteresis Losses = 1.0`, `Hysteresis Max Contracts = 5`. MNQ fill history must be empty for the last 7 days on this account (fresh Replay session). Start Strategy.*
+
+*Math at exact $150k, Risk 6%: position risk = $270, cost = $65.25 -> ideal = floor(270/65.25) = 4, buffered = floor(270/1.06/65.25) = 3. Same balance-drift caveat as earlier phases applies; reconcile against the `position risk:` log line if numbers are off by 1.*
+
+### Test Suite L: Hysteresis End-to-End
+
+*One chained run that exercises buffer engagement, restart reconstruction from broker fill history, and the master off-switch.*
+
+| Done | Test Case | Mechanical Steps | Expected Result |
+|------|-----------|------------------|-----------------|
+|<input type="checkbox"> | Buffer engages on first trade | Place Buy Limit Qty `1` with 128-tick SL. | Order placed at Qty `3` (not 4).<br>**Log:** `Hysteresis: lastTradedSize=0 ideal=4 -> 3`.<br>Cancel the order before it fills (state stays clean for the next test). |
+|<input type="checkbox"> | Restart rebuilds last size from broker | 1. Place Buy Market Qty `1` with 128-tick SL (fills at Qty `3` — record `position risk` from log).<br>2. Flatten.<br>3. **Stop strategy. Wait 30s. Start strategy.**<br>4. Set Risk Percent to `7.5`.<br>5. Place Buy Limit Qty `1` with 128-tick SL. | Order at Qty `3`.<br>**Log:** `Hysteresis: lastTradedSize=3 ideal=... -> 3` -- `lastTradedSize=3` proves walk-back recovered the prior fill from broker history across the strategy restart. |
+|<input type="checkbox"> | Disable matches naive sizer | 1. Cancel the resting order.<br>2. Stop strategy. Set `Hysteresis Losses = 0`. Set Risk Percent back to `6.0`. Start strategy.<br>3. Place Buy Limit Qty `1` with 128-tick SL. | Order at Qty `4` (ideal).<br>**No** `Hysteresis:` log line -- confirms the off-switch fully bypasses both walk-back and buffer even though fill history exists. |
+
+*(Cleanup: cancel orders, flatten, restore `Hysteresis Losses = 1.0`, Risk Percent `5.0`.)*
+
+-----
+
 ## Part 2: Essential Tests
 
 ### Setup
@@ -206,7 +226,7 @@ Replay and live connections behvior has subtle differences.
 
 | Done | Test Case | Priority | Mechanical Steps |
 |------|-----------|----------|------------------|
-|<input type="checkbox"> | Resizing works | P0 | Place 1 contract limit order with 128-tick SL. Verify it resizes. |
+|<input type="checkbox"> | Resizing works | P0 | Set Logging Level to **Verbose**. Place 1 contract limit order with 128-tick SL. Verify it resizes. Confirm strategy log shows no `GetTrades` errors; if the buffer engages on this account size, a `Hysteresis: lastTradedSize=… ideal=… -> …` line is present (confirms broker fill-history walk-back works on the live connection). |
 |<input type="checkbox"> | Reject mode blocks no-SL | P0 | Turn off SL. Place 1 contract limit order. Verify it instantly disappears from chart. |
 |<input type="checkbox"> | Exit pass-through | P0 | Force a 1 contract market fill (NO SL, Ignore mode). Place 1 contract sell limit. Verify it does not upsize. |
 |<input type="checkbox"> | Cancel/Replace flow | P1 | Place a limit order with 128-tick SL. Drag the SL to 200 ticks. Verify the original limit order cancels and a new one replaces it seamlessly. |

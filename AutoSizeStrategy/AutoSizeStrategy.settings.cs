@@ -24,6 +24,8 @@ namespace AutoSizeStrategy
         public double[] ClutchModeRisk { get; set; } = [0.25, 0.25, 1.00];
         public int MaxContractsMicro { get; set; } = 150;
         public int MaxContractsMini { get; set; } = 15;
+        public double HysteresisLosses { get; set; } = 1.0;
+        public int HysteresisMaxContracts { get; set; } = 5;
         public DrawdownMode DrawdownMode { get; set; } = DrawdownMode.Static;
         public LoggingLevel LoggingLevel { get; set; } = LoggingLevel.Info;
         private string _accountId = Core.Accounts.FindTargetAccount()?.Id;
@@ -256,6 +258,45 @@ namespace AutoSizeStrategy
             maxContractsMiniSetting.PropertyChanged += (_, _) =>
                 this.MaxContractsMini = (int)maxContractsMiniSetting.Value;
 
+            var hysteresisLossesSetting = new SettingItemDouble(
+                "Hysteresis Losses",
+                this.HysteresisLosses
+            )
+            {
+                Minimum = 0.0,
+                Maximum = 5.0,
+                Increment = 0.1,
+                DecimalPlaces = 1,
+                Description = """
+                              Set to 0 to disable hysteresis entirely (master switch for the feature).
+
+                              Losses to survive at the new contract size before dropping back.
+                              Prevents costly oscillation at contract boundaries during choppy
+                              sessions. Fractional values allowed (e.g. 1.5 = one full loss +
+                              one half-loss). Automatically scales with Risk Percent.
+                              """,
+            };
+            hysteresisLossesSetting.PropertyChanged += (_, _) =>
+                this.HysteresisLosses = (double)hysteresisLossesSetting.Value;
+
+            var hysteresisMaxContractsSetting = new SettingItemInteger(
+                "Hysteresis Max Contracts",
+                this.HysteresisMaxContracts
+            )
+            {
+                Minimum = 1,
+                Increment = 1,
+                Description = """
+                              Contract count above which hysteresis is bypassed. At higher
+                              counts, boundary jumps are small enough that oscillation drag
+                              is negligible (e.g. 5->6 is only a 20% jump vs 1->2 at 100%).
+
+                              To turn the feature off entirely, set Hysteresis Losses to 0.
+                              """,
+            };
+            hysteresisMaxContractsSetting.PropertyChanged += (_, _) =>
+                this.HysteresisMaxContracts = (int)hysteresisMaxContractsSetting.Value;
+
             _additionalSettings.Add(
                 new SettingItemGroup(
                     "Risk Management",
@@ -266,6 +307,8 @@ namespace AutoSizeStrategy
                         minBalanceSetting,
                         maxContractsMicroSetting,
                         maxContractsMiniSetting,
+                        hysteresisLossesSetting,
+                        hysteresisMaxContractsSetting,
                     ]
                 )
             );

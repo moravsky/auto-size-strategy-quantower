@@ -15,6 +15,7 @@ A Quantower order-placing strategy that automatically sizes every order to your 
 - **Stop-distance-aware sizing** - set your risk as percent of capital, place your order bracket. Contract count is calculated automatically every time.
 - **Dynamic Cancel/Replace** - If you modify stop loss on a working limit order, the strategy intercepts it, recalculates your risk for the new distance, and seamlessly replaces the order with the correct new size.
 - **Position-aware scaling & reversals** - the engine reads your open net position. It safely clamps add-on trades so you never exceed your max risk, accurately sizes full position reversals, and does not resize exit orders so you can scale out freely.
+- **Hysteresis buffer** - requires extra equity to size up vs. the threshold where you'd size down, preventing equity drag from oscillating at contract boundaries during choppy sessions. Last traded size is rebuilt from broker fill history on demand, so the buffer survives strategy restarts.
 - **Prop firm drawdown modes** - supports trailing intraday, end-of-day, and static cash accounts.
 - **Custom Balance Floor** - The strategy auto-detects `AutoLiquidateThresholdCurrentValue`, but allows you to set a manual Minimum Balance Override to provide your balance floor on any connection, account type, or personal cash account.
 - **Account longevity metrics** - The metrics panel calculates exactly how many consecutive trades you can lose before busting the account. If enabled, it factors in your "Clutch Mode" risk sequence to provide a realistic survival gauge.
@@ -85,6 +86,8 @@ cd auto-size-strategy
 | Minimum Balance Override | The balance at which your account is blown. Required for EOD accounts. Acts as a manual "hard deck" override for all other modes. |
 | Max Contracts (Micro) | Hard cap for micro contracts (MNQ, MGC, etc.). `0` = disabled |
 | Max Contracts (Mini) | Hard cap for mini contracts (NQ, GC, etc.). `0` = disabled |
+| Hysteresis Losses | Number of full SL losses to survive at the new contract size before dropping back. Scales with Risk Percent. `0` = disabled (master switch). Default `1.0` |
+| Hysteresis Max Contracts | Contract count above which the buffer is bypassed - boundary jumps are negligible at higher sizes (5->6 = 20% vs 1->2 = 100%). Default `5` |
 
 *Note: Minimum Balance Override does not cause actual position liquidation. It is used for metric calculation only.*
 
@@ -115,6 +118,18 @@ cd auto-size-strategy
 **End of Day** - for accounts where the drawdown floor is fixed per session (e.g. TPT Eval). Risk capital = `Balance - Minimum Balance Override`. Set the override to the exact balance at which the account is busted.
 
 **Static** - for cash or personal accounts with no drawdown rules. Risk capital = full account balance.
+
+### Hysteresis Buffer
+
+At low contract counts, oscillating at sizing boundaries creates equity drag: a 1R loss at N+1 contracts drops you to N, but a 1R win at N only partially recovers - net-negative drift even at 50% win rate.
+
+The hysteresis buffer requires extra equity to size *up* compared to the threshold where you'd size *down*. The buffer width is `HysteresisLosses x RiskPercent / 100` - at 8% risk with 1.0 losses, that is an 8% cushion, guaranteeing you survive one full SL loss at the new size without immediately dropping back.
+
+Sizing-down is always immediate; the buffer only delays growth, never forces shrinkage.
+
+`Hysteresis Max Contracts` bypasses the buffer above a configurable count. At 5+ contracts, boundary jumps are small enough that oscillation drag is negligible. To turn the feature off entirely, set `Hysteresis Losses` to `0`.
+
+The strategy reconstructs your last traded size on demand from the broker's fill history (per symbol, last 7 days). No local state file - the buffer transparently picks up where it left off after a strategy restart.
 
 ### Account Longevity Metrics & Clutch Mode
 
