@@ -22,6 +22,8 @@ namespace AutoSizeStrategy
     * * LESSON: NEVER assume values (Prices, Balances, Risk) are always positive.
     * Always validate inputs and handle "impossible" edge cases.
     */
+    public readonly record struct PositionSizeResult(int Size, int IdealSize);
+
     public static class RiskCalculator
     {
         public static double CalculateCostPerContract(
@@ -51,21 +53,40 @@ namespace AutoSizeStrategy
             return (stopDistanceTicks + slippageTicks) * tickValue + commission;
         }
 
-        public static int CalculatePositionSize(
+        public static PositionSizeResult CalculatePositionSize(
             double positionRisk,
-            double costPerContract
+            double costPerContract,
+            double effectiveHysteresis = 0,
+            int hysteresisMaxContracts = 0,
+            int lastTradedSize = 0
         )
         {
             MathUtil.ValidateFinite(positionRisk, nameof(positionRisk));
             MathUtil.ValidateFinite(costPerContract, nameof(costPerContract));
+            MathUtil.ValidateFinite(effectiveHysteresis, nameof(effectiveHysteresis));
 
             if (positionRisk <= 0 || costPerContract <= 0)
             {
-                return 0;
+                return new PositionSizeResult(0, 0);
             }
 
-            double rawResult = positionRisk / costPerContract;
-            return (int)Math.Floor(rawResult + MathUtil.Epsilon);
+            int idealSize = (int)Math.Floor(positionRisk / costPerContract + MathUtil.Epsilon);
+
+            bool applyHysteresis = effectiveHysteresis > 0
+                && idealSize > lastTradedSize
+                && lastTradedSize <= hysteresisMaxContracts;
+
+            if (!applyHysteresis)
+            {
+                return new PositionSizeResult(idealSize, idealSize);
+            }
+
+            int hysteresisSize = (int)Math.Floor(
+                positionRisk / (1.0 + effectiveHysteresis) / costPerContract + MathUtil.Epsilon
+            );
+            int finalSize = Math.Max(hysteresisSize, lastTradedSize);
+
+            return new PositionSizeResult(finalSize, idealSize);
         }
 
         public static double GetStopDistanceTicks(

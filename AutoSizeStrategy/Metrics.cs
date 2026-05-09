@@ -180,7 +180,7 @@ namespace AutoSizeStrategy
                 int contracts = RiskCalculator.CalculatePositionSize(
                     riskBase * clutchSequence[i],
                     costPerContract
-                );
+                ).Size;
 
                 zoneFloor -= contracts * costPerContract;
 
@@ -230,7 +230,7 @@ namespace AutoSizeStrategy
                 int contracts = RiskCalculator.CalculatePositionSize(
                     riskDollars,
                     costPerContract
-                );
+                ).Size;
                 if (contracts == 0)
                     return trades;
                 currentBalance -= contracts * costPerContract;

@@ -207,7 +207,7 @@ namespace AutoSizeStrategy
             return RiskCalculator.CalculatePositionSize(
                 positionRisk,
                 costPerContract
-            );
+            ).Size;
         }
 
         private void HandleZeroQuantity(IRequestParameters requestParameters, IOrderRequestParameters orderRequestParameters)

@@ -19,8 +19,9 @@ namespace AutoSizeStrategy.Test
             double expectedSize
         )
         {
-            int size = RiskCalculator.CalculatePositionSize(positionRisk, costPerContract);
-            Assert.Equal(expectedSize, size);
+            var result = RiskCalculator.CalculatePositionSize(positionRisk, costPerContract);
+            Assert.Equal(expectedSize, result.Size);
+            Assert.Equal(expectedSize, result.IdealSize);
         }
 
         [Theory]
