@@ -62,8 +62,13 @@ namespace AutoSizeStrategy
                 this,
                 () => Core.Instance.Positions.Select(p => new PositionWrapper(p)),
                 () => Core.Instance.Orders.Select(o => new OrderWrapper(o)),
+                (from, to) => Core.Instance
+                    .GetTrades(new TradesHistoryRequestParameters { From = from, To = to })
+                    .Select(t => new TradeWrapper(t)),
                 tradingServiceSettings
             );
+
+            tradingService.WarmTradesCache();
 
             this._metrics = new Metrics(this, tradingService);
             var context = new StrategyContext(this, this, tradingService, this._metrics);

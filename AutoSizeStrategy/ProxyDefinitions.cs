@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using TradingPlatform.BusinessLayer;
@@ -112,6 +113,25 @@ namespace AutoSizeStrategy
         public double Last => symbol.Last;
 
         public double GetTickCost(double price) => symbol.GetTickCost(price);
+    }
+
+    public interface ITrade
+    {
+        IAccount Account { get; }
+        ISymbol Symbol { get; }
+        Side Side { get; }
+        double Quantity { get; }
+        DateTime DateTime { get; }
+    }
+
+    public class TradeWrapper(Trade trade) : ITrade
+    {
+        public Trade Inner => trade;
+        public IAccount Account => new AccountWrapper(trade.Account);
+        public ISymbol Symbol => new SymbolWrapper(trade.Symbol);
+        public Side Side => trade.Side;
+        public double Quantity => trade.Quantity;
+        public DateTime DateTime => trade.DateTime;
     }
 
     // Default symbol for metrics before first order. MNQ values.

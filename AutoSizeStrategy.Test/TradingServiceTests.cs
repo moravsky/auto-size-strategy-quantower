@@ -295,6 +295,7 @@ namespace AutoSizeStrategy.Test
                 _loggerMock.Object,
                 () => [posMock.Object],
                 () => [],
+                (_, _) => [],
                 new TradingServiceSettings()
             );
 
@@ -317,6 +318,7 @@ namespace AutoSizeStrategy.Test
                 _loggerMock.Object,
                 () => [],
                 () => [],
+                (_, _) => [],
                 new TradingServiceSettings()
             );
 
@@ -324,6 +326,206 @@ namespace AutoSizeStrategy.Test
 
             Assert.Equal(0.0, netPos);
         }
+
+        #region GetLastTradedSize
+
+        [Fact]
+        public void GetLastTradedSize_NoFillsFlat_ReturnsZero()
+        {
+            var (acc, sym) = MakeAccSym();
+            var svc = MakeServiceWithFills(positions: [], fills: []);
+
+            Assert.Equal(0, svc.GetLastTradedSize(acc, sym));
+        }
+
+        [Fact]
+        public void GetLastTradedSize_NoFillsHoldingThree_ReturnsThree()
+        {
+            var (acc, sym) = MakeAccSym();
+            var pos = MakePosition(acc, sym, Side.Buy, 3);
+            var svc = MakeServiceWithFills(positions: [pos], fills: []);
+
+            Assert.Equal(3, svc.GetLastTradedSize(acc, sym));
+        }
+
+        [Fact]
+        public void GetLastTradedSize_RoundTripFlat_ReturnsThree()
+        {
+            // Buy 3 then sell 3 -> currently flat. Walk-back should find a 3-lot cycle.
+            var (acc, sym) = MakeAccSym();
+            var t0 = DateTime.UtcNow.AddMinutes(-10);
+            var fills = new[]
+            {
+                MakeTrade(acc, sym, Side.Buy, 3, t0),
+                MakeTrade(acc, sym, Side.Sell, 3, t0.AddMinutes(2)),
+            };
+            var svc = MakeServiceWithFills(positions: [], fills: fills);
+
+            Assert.Equal(3, svc.GetLastTradedSize(acc, sym));
+        }
+
+        [Fact]
+        public void GetLastTradedSize_ScaleOutFromThreeToTwo_ReturnsThree()
+        {
+            // Bought 3, sold 1, holding 2. Walk-back: net=2, undo sell 1 -> 3 (max), undo buy 3 -> 0.
+            var (acc, sym) = MakeAccSym();
+            var t0 = DateTime.UtcNow.AddMinutes(-10);
+            var fills = new[]
+            {
+                MakeTrade(acc, sym, Side.Buy, 3, t0),
+                MakeTrade(acc, sym, Side.Sell, 1, t0.AddMinutes(2)),
+            };
+            var pos = MakePosition(acc, sym, Side.Buy, 2);
+            var svc = MakeServiceWithFills(positions: [pos], fills: fills);
+
+            Assert.Equal(3, svc.GetLastTradedSize(acc, sym));
+        }
+
+        [Fact]
+        public void GetLastTradedSize_AddOnFromTwoToThree_ReturnsThree()
+        {
+            // Bought 2, bought 1 more, holding 3. Walk-back: net=3, undo buy 1 -> 2, undo buy 2 -> 0.
+            var (acc, sym) = MakeAccSym();
+            var t0 = DateTime.UtcNow.AddMinutes(-10);
+            var fills = new[]
+            {
+                MakeTrade(acc, sym, Side.Buy, 2, t0),
+                MakeTrade(acc, sym, Side.Buy, 1, t0.AddMinutes(2)),
+            };
+            var pos = MakePosition(acc, sym, Side.Buy, 3);
+            var svc = MakeServiceWithFills(positions: [pos], fills: fills);
+
+            Assert.Equal(3, svc.GetLastTradedSize(acc, sym));
+        }
+
+        [Fact]
+        public void GetLastTradedSize_TwoCompletedCyclesFlat_ReturnsMostRecent()
+        {
+            // Cycle 1: buy 5 / sell 5. Cycle 2: buy 2 / sell 2. Currently flat.
+            // Walk-back stops at the boundary of cycle 2 -> max=2, ignores cycle 1.
+            var (acc, sym) = MakeAccSym();
+            var t0 = DateTime.UtcNow.AddHours(-2);
+            var fills = new[]
+            {
+                MakeTrade(acc, sym, Side.Buy, 5, t0),
+                MakeTrade(acc, sym, Side.Sell, 5, t0.AddMinutes(5)),
+                MakeTrade(acc, sym, Side.Buy, 2, t0.AddHours(1)),
+                MakeTrade(acc, sym, Side.Sell, 2, t0.AddHours(1).AddMinutes(5)),
+            };
+            var svc = MakeServiceWithFills(positions: [], fills: fills);
+
+            Assert.Equal(2, svc.GetLastTradedSize(acc, sym));
+        }
+
+        [Fact]
+        public void GetLastTradedSize_ShortPositionPartiallyCovered_ReturnsThree()
+        {
+            // Sold 3, bought back 1, holding -2. Walk-back: net=-2, undo buy 1 -> -3 (max), undo sell 3 -> 0.
+            var (acc, sym) = MakeAccSym();
+            var t0 = DateTime.UtcNow.AddMinutes(-10);
+            var fills = new[]
+            {
+                MakeTrade(acc, sym, Side.Sell, 3, t0),
+                MakeTrade(acc, sym, Side.Buy, 1, t0.AddMinutes(2)),
+            };
+            var pos = MakePosition(acc, sym, Side.Sell, 2);
+            var svc = MakeServiceWithFills(positions: [pos], fills: fills);
+
+            Assert.Equal(3, svc.GetLastTradedSize(acc, sym));
+        }
+
+        [Fact]
+        public void GetLastTradedSize_DifferentSymbolFillsIgnored()
+        {
+            // Fills on sym2 must not influence sym1's last traded size.
+            var (acc, sym1) = MakeAccSym(symId: "ESH26");
+            var sym2 = MakeSymbol("ESM26");
+            var t0 = DateTime.UtcNow.AddMinutes(-10);
+            var fills = new[]
+            {
+                MakeTrade(acc, sym2, Side.Buy, 7, t0),
+                MakeTrade(acc, sym2, Side.Sell, 7, t0.AddMinutes(2)),
+                MakeTrade(acc, sym1, Side.Buy, 2, t0.AddMinutes(3)),
+                MakeTrade(acc, sym1, Side.Sell, 2, t0.AddMinutes(4)),
+            };
+            var svc = MakeServiceWithFills(positions: [], fills: fills);
+
+            Assert.Equal(2, svc.GetLastTradedSize(acc, sym1));
+        }
+
+        [Fact]
+        public void GetLastTradedSize_DifferentAccountFillsIgnored()
+        {
+            var sym = MakeSymbol("MNQ");
+            var acc1 = MakeAccount("acc-target");
+            var acc2 = MakeAccount("acc-other");
+            var t0 = DateTime.UtcNow.AddMinutes(-10);
+            var fills = new[]
+            {
+                MakeTrade(acc2, sym, Side.Buy, 10, t0),
+                MakeTrade(acc2, sym, Side.Sell, 10, t0.AddMinutes(2)),
+                MakeTrade(acc1, sym, Side.Buy, 1, t0.AddMinutes(3)),
+                MakeTrade(acc1, sym, Side.Sell, 1, t0.AddMinutes(4)),
+            };
+            var svc = MakeServiceWithFills(positions: [], fills: fills);
+
+            Assert.Equal(1, svc.GetLastTradedSize(acc1, sym));
+        }
+
+        #endregion
+
+        #region Test helpers for GetLastTradedSize
+
+        private TradingService MakeServiceWithFills(IPosition[] positions, ITrade[] fills) =>
+            new(
+                _loggerMock.Object,
+                () => positions,
+                () => [],
+                (_, _) => fills,
+                new TradingServiceSettings()
+            );
+
+        private static (IAccount acc, ISymbol sym) MakeAccSym(
+            string accId = "acc1",
+            string symId = "sym1") =>
+            (MakeAccount(accId), MakeSymbol(symId));
+
+        private static IAccount MakeAccount(string id)
+        {
+            var m = new Mock<IAccount>();
+            m.SetupGet(a => a.Id).Returns(id);
+            return m.Object;
+        }
+
+        private static ISymbol MakeSymbol(string id)
+        {
+            var m = new Mock<ISymbol>();
+            m.SetupGet(s => s.Id).Returns(id);
+            return m.Object;
+        }
+
+        private static IPosition MakePosition(IAccount acc, ISymbol sym, Side side, double qty)
+        {
+            var m = new Mock<IPosition>();
+            m.SetupGet(p => p.Account).Returns(acc);
+            m.SetupGet(p => p.Symbol).Returns(sym);
+            m.SetupGet(p => p.Side).Returns(side);
+            m.SetupGet(p => p.Quantity).Returns(qty);
+            return m.Object;
+        }
+
+        private static ITrade MakeTrade(IAccount acc, ISymbol sym, Side side, double qty, DateTime when)
+        {
+            var m = new Mock<ITrade>();
+            m.SetupGet(t => t.Account).Returns(acc);
+            m.SetupGet(t => t.Symbol).Returns(sym);
+            m.SetupGet(t => t.Side).Returns(side);
+            m.SetupGet(t => t.Quantity).Returns(qty);
+            m.SetupGet(t => t.DateTime).Returns(when);
+            return m.Object;
+        }
+
+        #endregion
 
         public void Dispose() => _service.Dispose();
     }

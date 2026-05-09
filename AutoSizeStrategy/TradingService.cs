@@ -15,6 +15,8 @@ namespace AutoSizeStrategy
         IEnumerable<IPosition> GetPositions(IAccount account);
         IEnumerable<IOrder> GetWorkingOrders(IAccount account);
         double GetNetPositionQuantity(IAccount account, ISymbol symbol);
+        int GetLastTradedSize(IAccount account, ISymbol symbol);
+        void WarmTradesCache();
 
         // Hooks for platform events
         void ReportCancelledOrder(string orderId);
@@ -45,11 +47,15 @@ namespace AutoSizeStrategy
         IStrategyLogger logger,
         Func<IEnumerable<IPosition>> positionProvider,
         Func<IEnumerable<IOrder>> orderProvider,
+        Func<DateTime, DateTime, IEnumerable<ITrade>> tradeProvider,
         TradingServiceSettings tradingServiceSettings
     ) : ITradingService
     {
+        private const int TradeHistoryWindowDays = 7;
+        private const int TradeCacheWarmupTimeoutMs = 30_000;
+
         public TradingService(IStrategyLogger logger)
-            : this(logger, () => [], () => [], new TradingServiceSettings())
+            : this(logger, () => [], () => [], (_, _) => [], new TradingServiceSettings())
         {
         }
 
@@ -261,6 +267,83 @@ namespace AutoSizeStrategy
                 return 0;
 
             return position.Side == Side.Buy ? position.Quantity : -position.Quantity;
+        }
+
+        public void WarmTradesCache()
+        {
+            logger.LogInfo($"Trades cache pre-warm starting for last {TradeHistoryWindowDays}d (timeout {TradeCacheWarmupTimeoutMs}ms)...");
+            var startTime = DateTime.UtcNow;
+            var task = Task.Run(() =>
+            {
+                var to = DateTime.UtcNow;
+                var from = to.AddDays(-TradeHistoryWindowDays);
+                tradeProvider(from, to);
+            });
+
+            try
+            {
+                if (task.Wait(TradeCacheWarmupTimeoutMs))
+                {
+                    var elapsedMs = (DateTime.UtcNow - startTime).TotalMilliseconds;
+                    logger.LogInfo($"Trades cache pre-warm completed in {elapsedMs:F0}ms");
+                }
+                else
+                {
+                    logger.LogError(
+                        $"Trades cache pre-warm timed out after {TradeCacheWarmupTimeoutMs}ms; first order may hit a cold cache."
+                    );
+                }
+            }
+            catch (AggregateException ex)
+            {
+                logger.LogError($"Trades cache pre-warm failed: {ex.InnerException?.Message ?? ex.Message}");
+            }
+        }
+
+        public int GetLastTradedSize(IAccount account, ISymbol symbol)
+        {
+            var to = DateTime.UtcNow;
+            var from = to.AddDays(-TradeHistoryWindowDays);
+
+            List<ITrade> fills;
+            try
+            {
+                fills = tradeProvider(from, to)
+                    .Where(t => t.Account.Id == account.Id && t.Symbol.Id == symbol.Id)
+                    .OrderByDescending(t => t.DateTime)
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    $"GetLastTradedSize: fill history fetch failed for {account.Id}/{symbol.Id}: {ex.Message}. Returning 0 (buffer will apply conservatively)."
+                );
+                return 0;
+            }
+
+            double signedNet = GetNetPositionQuantity(account, symbol);
+            double running = signedNet;
+            double absRunning = Math.Abs(running);
+            double maxAbsNet = absRunning;
+            bool seenNonZero = absRunning >= MathUtil.Epsilon;
+
+            foreach (var fill in fills)
+            {
+                running -= fill.Side == Side.Buy ? fill.Quantity : -fill.Quantity;
+                absRunning = Math.Abs(running);
+                maxAbsNet = Math.Max(maxAbsNet, absRunning);
+
+                if (absRunning >= MathUtil.Epsilon)
+                    seenNonZero = true;
+                else if (seenNonZero)
+                    break;
+            }
+
+            int result = (int)Math.Floor(maxAbsNet + MathUtil.Epsilon);
+            logger.LogVerbose(
+                $"GetLastTradedSize {account.Id}/{symbol.Id}: scanned {fills.Count} fills, signedNet={signedNet}, returned {result}"
+            );
+            return result;
         }
 
         public void ReportCancelledOrder(string orderId) => _pendingCancels.TryRemove(orderId);
