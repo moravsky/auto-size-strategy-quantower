@@ -16,6 +16,8 @@
 ## Coding Standards
 - **Style**: Use C# 14 features where compatible with .NET 8.0 (Primary constructors, collection expressions, field keyword).
 - **Naming**: Use PascalCase for methods and properties; prefix private fields with `this.` or `_`.
+- **Match local style**: Before adding new code, read nearby code in the same file and neighboring files. New code should be similar to existing code in formatting, naming, log phrasing, and structural choices.
+- **Line length**: Aim for under 120 characters per line. Break long interpolated strings and multi-argument calls across multiple lines, as the rest of the codebase does.
 - **Quantower Patterns**: 
     - Always clean up event handlers (`Core.NewRequest`, etc.) in `OnStop()`.
     - Use `Log()` for diagnostic output within the Strategy logs.
