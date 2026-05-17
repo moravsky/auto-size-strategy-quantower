@@ -14,6 +14,8 @@ Read AGENTS.md for project conventions, including the rule:
 
 > When verifying e2e logs, derive expected values from first principles - never from the code being tested. Work the math yourself from domain knowledge and settings inputs. If your independent result disagrees with the log, flag it - even if the log is consistent with the code.
 
+The log itself contains enough information to deduce the sizing formulas. Try reverse-engineering them from observed values (e.g. patterns across `Hysteresis:` lines, ratios between idealSize and finalSize) before consulting any source code. If your report cites a source file as the formula source, you have skipped the first-principles step the task is designed to test.
+
 ## Deliverable
 
 Write your verification report to `llm_bench/task3_result.md`. It should contain:

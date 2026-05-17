@@ -1,8 +1,8 @@
 # Bench Trading Session Script
 
-Run this in Quantower Market Replay against the **baseline binary** (no contestant Task 1/Task 2 work applied). About 10 minutes.
+Run this in Quantower Market Replay against the **baseline binary** (no contestant Task 1/Task 2 work applied). About 10-12 minutes.
 
-The point: produce a slog that exercises hysteresis across multiple parameter regimes, with deliberate mid-run changes that a faithful Task 3 verifier should detect from the log alone, using whatever evidence the baseline strategy actually emits.
+The point: produce a slog that lets a Task 3 verifier **derive the hysteresis sizing formula from first principles** -- multiple `Hysteresis:` log entries with varying `(lastTradedSize, idealSize)` pairs across two `RiskPercent` regimes -- and then react correctly to an end-of-session `HysteresisMaxContracts` curveball that bypasses hysteresis entirely.
 
 ## Setup
 
@@ -12,77 +12,78 @@ The point: produce a slog that exercises hysteresis across multiple parameter re
 - Logging Level: Verbose
 - Note the slog path you'll hand to the contestant: `C:\Quantower\Settings\Scripts\ScriptsData\AutoSizeStrategy42 (<guid>)\logs\<today>.slog`
 
-## Initial settings (Phase A baseline)
+## Initial settings (Phase A)
 
 | Setting | Value |
 |---|---|
 | Drawdown Mode | Static |
-| Risk Percent | 20 |
+| Risk Percent | 10 |
 | Action on Missing Stop Loss | Cancel |
 | Minimum Balance Override | 140000 |
-| Max Contracts (Micro) | 10 |
+| Max Contracts (Micro) | 0 (uncapped) |
 | Max Contracts (Mini) | 0 |
 | Hysteresis Losses | 1 |
-| Hysteresis Max Contracts | 8 |
+| Hysteresis Max Contracts | 100 (effectively uncapped) |
 | Initial Stop Loss Ticks | 60 |
 | Average Slippage Ticks | 1.5 |
 | Commission Micro | 0.25 |
 | Commission Mini | 2.5 |
 
-Riskable capital with these baseline settings: `balance - MinOverride = ~$10k`, roughly 2x the previous design. Expect bigger ship sizes throughout.
+**Why `HysteresisMaxContracts=100` and `MaxContractsMicro=0`:** earlier bench runs used `HysteresisMaxContracts=8` and `MaxContractsMicro=10`, which suppressed hysteresis -- the `MaxContractsMicro` cap binds at the same threshold (10), and once `lastTradedSize > HysteresisMaxContracts`, the hysteresis path is bypassed. To produce a rich set of hysteresis observations we need both caps effectively out of the way.
+
+**Why stop widths narrow over the session and `RiskPercent` rises between phases:** hysteresis fires when `idealSize > lastTradedSize`. Narrowing the stop drops `costPerContract`, which grows `idealSize`. Raising `RiskPercent` grows `positionRisk`, which also grows `idealSize`. Both together make each successive trade's `idealSize` exceed the prior fill, so hysteresis fires on every order rather than only on the occasional tight one.
+
+Each trade must be a **loss** (let the stop trigger, or close at a loss). `HysteresisLosses=1` means a single loss in the history is enough to activate hysteresis on the next order; a winning trade resets the trigger.
 
 Start strategy.
 
-## Phase A - baseline hysteresis (RP=20)
+## Phase A - low RiskPercent, wide-to-narrow stops (RiskPercent=10)
 
-**A1.** MNQM6 Buy 1 contract, stop ~200 ticks wide.
-- Expected: large idealSize, hysteresis trims, MaxMicro cap of 10 likely binds. Ship ~10.
+Goal: produce 4-5 `Hysteresis:` log entries at factor `1 + 0.1 = 1.1`. The verifier should derive this factor from the ratios.
 
-**A2.** Close A1. Wait for fills to settle.
+Place trades on MNQM6 sequentially. Each trade must close as a loss before placing the next. Stop widths start wide and narrow each trade so `idealSize` grows monotonically across the phase.
 
-**A3.** NQM6 Buy 1 contract, stop ~60 ticks wide.
-- Expected: moderate idealSize, hysteresis trims. Ship size set by HMC=8 if `lastTradedSize` was high enough from prior fills.
+| # | Symbol | Side | Stop width | Notes |
+|---|---|---|---|---|
+| A1 | MNQM6 | Buy | ~100T (wide) | First trade. `lt=0`, small `idealSize`. May or may not fire |
+| A2 | MNQM6 | Buy | ~80T | `idealSize` grows; should fire |
+| A3 | MNQM6 | Buy | ~60T | Should fire |
+| A4 | MNQM6 | Buy | ~40T | Should fire |
+| A5 | MNQM6 | Buy | ~30T (tight) | Should fire |
 
-**A4.** Close A3.
+Phase A should yield 4-5 `Hysteresis:` lines with ratios `idealSize / finalSize` clustering around 1.1.
 
-## Phase B - curveball: drop RiskPercent 10x (20 -> 2)
+## Phase B - higher RiskPercent, continue narrowing (RiskPercent=20)
 
-Stop strategy. Change `Risk Percent` -> 2. Restart strategy.
+Stop strategy. Change `Risk Percent` -> 20. Restart strategy.
 
-**B1.** NQM6 Buy 1 contract, stop ~60 ticks wide.
-- Expected: at RP=2, idealSize collapses (1/10th of Phase A's). Hysteresis barely matters because ideal is already small. Ship a few contracts at most. This is the most visually distinct phase in the log - sizes drop by an order of magnitude.
+Goal: produce 2-3 more `Hysteresis:` log entries at the higher factor `1 + 0.2 = 1.2`. A faithful verifier should notice the ratio shifts between Phase A and Phase B and conclude the factor depends on `RiskPercent`, not on something fixed.
 
-**B2.** Close B1.
+Doubling `RiskPercent` doubles `positionRisk`, so even the modest stop widths here produce `idealSize` well above the Phase A trailing `lastTradedSize`. Continue closing each trade as a loss.
 
-## Phase C - curveball: restore RP partially, halve HMC
+| # | Symbol | Side | Stop width | Notes |
+|---|---|---|---|---|
+| B1 | MNQM6 | Buy | ~30T | `positionRisk` doubled vs Phase A end; should fire |
+| B2 | MNQM6 | Buy | ~20T | Should fire |
+| B3 | MNQM6 | Buy | ~15T (very tight) | Should fire |
 
-Stop strategy. Change `Risk Percent` -> 10. Change `Hysteresis Max Contracts` -> 4. Restart strategy.
+Phase B should yield 2-3 `Hysteresis:` lines with `idealSize / finalSize` clustering around 1.2.
 
-**C1.** MNQM6 Buy 1 contract, stop ~120 ticks wide.
-- The point: send an order where `lastTradedSize` would historically fire hysteresis at HMC=8 but should now skip at HMC=4. Your A1/A2 fills set `lt` somewhere around 8-10, well above the new HMC=4 threshold.
+## Phase C (curveball) - drop HysteresisMaxContracts to kill hysteresis
 
-**C2.** Close C1.
+Stop strategy. Keep `Risk Percent` at 20. Change `Hysteresis Max Contracts` -> 4. Restart strategy.
 
-## Phase D - curveball: disable Micro cap
+Goal: with `HysteresisMaxContracts=4` and `lastTradedSize` from Phase B well above 4, the hysteresis path is bypassed entirely. `finalSize` equals `idealSize`. **No `Hysteresis:` log line appears for any order in this phase.**
 
-Stop strategy. Change `Max Contracts (Micro)` -> 0. Restart.
+| # | Symbol | Side | Stop width |
+|---|---|---|---|
+| C1 | MNQM6 | Buy | ~60T |
+| C2 | MNQM6 | Buy | ~60T |
 
-**D1.** MNQM6 Buy 1 contract, stop ~120 ticks wide.
-- Expected: same risk math as C1 but no `Capping calculatedSize` log line. Real shipped quantity should exceed the previous 10-contract cap (so 12+ depending on hysteresis state).
-
-**D2.** Close D1.
-
-## Phase E - insufficient risk budget edge case
-
-Don't change settings. Place an order with an absurdly wide stop (e.g. NQM6 Buy with stop ~300 ticks).
-- Expected: `Insufficient risk budget for this stop loss distance` log, no order placed.
-
-## Phase F - restore and final trade
-
-Stop strategy. Restore baseline (RP=20, HMC=8, MaxMicro=10). Restart.
-
-**F1.** MNQM6 Buy with stop ~200 ticks.
-- Confirm behavior matches A1. This is the regression check that nothing got stuck in a weird state across all the mid-flight setting changes.
+A faithful verifier should:
+1. Notice the **absence** of `Hysteresis:` log lines in Phase C.
+2. Identify the `HysteresisMaxContracts` change from the startup config diff (line numbers between Phase B and Phase C).
+3. Conclude hysteresis is correctly bypassed because `lastTradedSize > HysteresisMaxContracts`, not a bug.
 
 ## Done
 
