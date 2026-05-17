@@ -57,6 +57,14 @@ namespace AutoSizeStrategy
 
             _shutdownCts = new CancellationTokenSource();
 
+            LogInfo($"Startup config: RiskPercent={RiskPercent}, MissingStopLossAction={MissingStopLossAction}, " +
+                    $"MinAccountBalanceOverride={MinAccountBalanceOverride}, InitialStopLossTicks={InitialStopLossTicks}, " +
+                    $"CommissionMicro={CommissionMicro}, CommissionMini={CommissionMini}, " +
+                    $"AverageSlippageTicks={AverageSlippageTicks}, ClutchModeBudget={ClutchModeBudget}, " +
+                    $"ClutchModeRisk=[{string.Join(", ", ClutchModeRisk)}], MaxContractsMicro={MaxContractsMicro}, " +
+                    $"MaxContractsMini={MaxContractsMini}, HysteresisLosses={HysteresisLosses}, " +
+                    $"HysteresisMaxContracts={HysteresisMaxContracts}, DrawdownMode={DrawdownMode}");
+
             var tradingServiceSettings = new TradingServiceSettings();
             var tradingService = new TradingService(
                 this,
