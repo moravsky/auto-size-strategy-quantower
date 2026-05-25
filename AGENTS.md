@@ -1,5 +1,7 @@
 # AutoSizeStrategy Project Guide
 
+@ARCHITECTURE.md
+
 ## Build & Deploy Commands
 - **Build only**: `dotnet build AutoSizeStrategy/AutoSizeStrategy.csproj -c Release`
 - **Test**: `dotnet test AutoSizeStrategy.Test/AutoSizeStrategy.Test.csproj`
@@ -51,3 +53,8 @@
 - When verifying e2e logs, derive expected values from first principles -- never from the code being tested.
 - Work the math yourself from domain knowledge and settings inputs. If your independent result disagrees with the log, flag it -- even if the log is consistent with the code.
 - If a formula includes an unexplained literal or term, flag it.
+
+# Architecture Documentation
+- Maintain `ARCHITECTURE.md` as the living design document for this project.
+- When a change adds a new component, alters the layer structure, changes the threading model, or introduces a non-obvious design decision, update ARCHITECTURE.md as part of the same commit.
+- Record important design discussions and decisions (the "why") in the Key Design Decisions section -- especially when a simpler alternative was considered and rejected.

@@ -156,6 +156,12 @@ If you scale out of a position partially or move your stop loss, your VaR instan
 
 ---
 
+## Architecture
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the internal design: layer diagram, threading model, key design decisions, and file map.
+
+---
+
 ## Known Issues
 
 ### Brief warning flash on stop loss modification (Rithmic live accounts)
