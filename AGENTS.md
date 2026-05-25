@@ -5,7 +5,7 @@
 - **Test**: `dotnet test AutoSizeStrategy.Test/AutoSizeStrategy.Test.csproj`
 - **Deploy (Dev)**: `powershell ./deploy.ps1 -Target Dev`
 - **Deploy (Prod)**: `powershell ./deploy.ps1 -Target Prod`
-- **E2E Test Plan**: Refer to `E2E_TEST_PLAN.md`.
+- **E2E Test Plan**: Refer to `TESTING.md`.
 
 ## Environment & Tech Stack
 - **Framework**: .NET 8.0 (Targeted for Quantower compatibility) 
