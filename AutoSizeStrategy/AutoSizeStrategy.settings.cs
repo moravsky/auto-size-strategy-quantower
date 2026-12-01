@@ -17,8 +17,8 @@ namespace AutoSizeStrategy
 
         public double MinAccountBalanceOverride { get; set; }
         public int InitialStopLossTicks { get; set; } = 20;
-        public double CommissionMicro { get; set; } = 0.25;
-        public double CommissionMini { get; set; } = 2.5;
+        public double CommissionMicro { get; set; } = 0.75;
+        public double CommissionMini { get; set; } = 2.25;
         public double AverageSlippageTicks { get; set; } = 1.5;
         public double ClutchModeBudget { get; set; } = 1350.0;
         public double[] ClutchModeRisk { get; set; } = [0.25, 0.25, 1.00];
