@@ -12,7 +12,7 @@
     >
   </PropertyGroup>
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <Platforms>x64</Platforms>
@@ -33,4 +33,10 @@
       <Private>False</Private>
     </Reference>
   </ItemGroup>
+  <Target Name="ValidateQuantowerPath" BeforeTargets="ResolveAssemblyReferences" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(QT_LatestPath)' == ''"
+           Text="Quantower install not found. Looked for a 'v*' subfolder under '$(QT_Root)'. Install Quantower or edit QT_Root in this .csproj." />
+    <Error Condition="!Exists('$(QT_LatestPath)\bin\TradingPlatform.BusinessLayer.dll')"
+           Text="TradingPlatform.BusinessLayer.dll not found at '$(QT_LatestPath)\bin'. Quantower install at that path looks incomplete." />
+  </Target>
 </Project>

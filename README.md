@@ -29,7 +29,7 @@ A Quantower order-placing strategy that automatically sizes every order to your 
 **To run:**
 - [Quantower](https://www.quantower.com/) v1.145.17+ with an active connection (any futures broker)
 - Windows 10+ x64, or macOS via UTM (ARM Windows x64 emulation)
-- .NET 8 x64 Runtime (bundled with Quantower)
+- .NET 10 x64 Runtime (bundled with Quantower)
 
 **To build from source:**
 - .NET 10 x64 SDK
