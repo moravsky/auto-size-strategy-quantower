@@ -64,8 +64,21 @@ never places orders on its own initiative, it only resizes what the user submits
 
 Rithmic does not allow quantity changes on working orders via modify. When the
 engine determines a modify needs a size change (or bracket change), it cancels
-the original order and places a replacement. The original modify is neutralized
-by setting `CancellationToken = canceled` and `Quantity = 0`.
+the original order and places a replacement. The original modify is suppressed
+by setting `RequestEventArgs.Handled = true` (see below).
+
+### Suppressing requests via RequestEventArgs.Handled
+
+`StrategyEngine.ProcessRequest` returns a bool: true means "do not forward this
+request". The `Core.NewRequest` handler copies it to `e.Handled`, which Quantower
+checks after the event returns and drops the request before it reaches the
+broker. This covers rejected entries (no stop loss, zero size, position at cap)
+and the original modify in a cancel/replace.
+
+Earlier versions zeroed `Quantity` and set a canceled `CancellationToken`
+instead, because Quantower did not honor either cleanly; that workaround relied
+on the broker rejecting a zero-size order. `Handled` requires a Quantower build
+that honors it (verified in the decompiled 1.147.14 `Connection` source).
 
 ### Proxy layer for testability
 
